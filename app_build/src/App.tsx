@@ -10,6 +10,10 @@ import {
 import type { Report, ReportDetail } from "@/db/reports";
 import { apiErrorMessage, fetchJson, jsonInit } from "@/lib/api";
 import { queryKeys, useStats } from "@/lib/api/queries";
+import {
+	type AuditedProjectMeta,
+	computeReportComparison,
+} from "@/lib/report-diff";
 import { useGlobalAudit } from "@/lib/useGlobalAudit";
 import type { ProjectListItem } from "@/routes/projects";
 
@@ -128,12 +132,15 @@ export function App() {
 			};
 			let totalVulns = 0;
 			const reportDetails: ReportDetail[] = [];
+			const auditedProjects: AuditedProjectMeta[] = [];
+			const lastRunPrevDetails: ReportDetail[] = [];
+			let hasLastRunVulns = false;
 			// N6 : les projets en échec sont recensés, pas ignorés. Les compter zéro
 			// vulnérabilité produisait un compte-rendu faux — « 20 projets, 0
 			// vulnérabilité » quand les vingt avaient échoué — puis l'archivait.
 			const echecs: AuditFailure[] = [];
 
-			let summaryText = "";
+			let fallbackSummaryText = "";
 
 			// `resultats` arrive déjà trié : erreurs d'abord, puis plus de nouvelles
 			// CVE (§2). L'ordre du compte-rendu et celui des détails en découlent.
@@ -141,7 +148,7 @@ export function App() {
 				if (r.annule) continue;
 				const p = r.project as ProjectListItem;
 				if (r.erreur) {
-					summaryText += `${p.name} - Erreur d'audit\n`;
+					fallbackSummaryText += `${p.name} - Erreur d'audit\n`;
 					echecs.push({
 						projectId: r.project.id,
 						name: r.project.name,
@@ -153,8 +160,30 @@ export function App() {
 				const run = r.reponse?.run;
 				if (!run?.counts) continue;
 
-				const previousTotal = p.lastRun?.total ?? 0;
 				const currentTotal = run.total || 0;
+				auditedProjects.push({
+					id: r.project.id,
+					name: r.project.name,
+					total: currentTotal,
+				});
+
+				if (
+					p.lastRun &&
+					p.lastRun.status !== "error" &&
+					Array.isArray(p.lastRun.vulnerabilities) &&
+					!r.reponse?.deduped
+				) {
+					hasLastRunVulns = true;
+					if (p.lastRun.vulnerabilities.length > 0) {
+						lastRunPrevDetails.push({
+							projectId: r.project.id,
+							projectName: r.project.name,
+							vulns: p.lastRun.vulnerabilities,
+						});
+					}
+				}
+
+				const previousTotal = p.lastRun?.total ?? 0;
 				const newCount = r.reponse?.newCves?.length || 0;
 				let fixedCount = 0;
 				if (p.lastRun) {
@@ -170,7 +199,7 @@ export function App() {
 								: newCount > 0
 									? "En danger"
 									: "Vulnérable";
-					summaryText += `${p.name} +${newCount} nouvelles CVEs (Total : ${currentTotal}) +${fixedCount} CVEs Corrigé - ${etat}\n`;
+					fallbackSummaryText += `${p.name} +${newCount} nouvelles CVEs (Total : ${currentTotal}) +${fixedCount} CVEs Corrigé - ${etat}\n`;
 				}
 
 				totalVulns += run.total || 0;
@@ -217,6 +246,35 @@ export function App() {
 					details: reportDetails,
 				}),
 			);
+
+			let summaryText = fallbackSummaryText;
+			if (generatedReport.previousReport) {
+				const comparison = computeReportComparison(
+					reportDetails,
+					generatedReport.previousReport.details,
+					{
+						auditedProjects,
+						errorProjectNames: echecs.map((e) => e.name),
+					},
+				);
+				summaryText = comparison.summaryText;
+			} else if (hasLastRunVulns) {
+				const comparison = computeReportComparison(
+					reportDetails,
+					lastRunPrevDetails,
+					{
+						auditedProjects,
+						errorProjectNames: echecs.map((e) => e.name),
+					},
+				);
+				summaryText = comparison.summaryText;
+				generatedReport.previousReport = {
+					...generatedReport,
+					id: -1,
+					details: lastRunPrevDetails,
+				};
+			}
+
 			setReportModal(generatedReport);
 			if (!summaryText) {
 				summaryText = "Aucun projet vulnérable (Sain)\n";

@@ -27,6 +27,7 @@ export interface Report {
 	counts: RunCounts;
 	details: ReportDetail[];
 	created_at: string;
+	previousReport?: Report | null;
 }
 
 export function createReport(data: {

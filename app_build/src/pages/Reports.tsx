@@ -18,18 +18,8 @@ import { memo, useEffect, useRef, useState } from "react";
 import type { Report } from "@/db/reports";
 import { apiErrorMessage, fetchVoid } from "@/lib/api";
 import { useReports } from "@/lib/api/queries";
-import type { Vulnerability } from "@/lib/parsers/types";
+import { computeReportComparison, type DiffVuln } from "@/lib/report-diff";
 import { copyToClipboard } from "@/lib/utils";
-
-/**
- * Vulnérabilité telle que l'écran manipule un diff entre deux comptes-rendus :
- * celle du run, plus le projet d'origine et la clé d'identité du diff
- * (`projectId-package-cve|title`), qui sert aussi de clé de rendu React.
- */
-type DiffVuln = Vulnerability & {
-	projectName: string;
-	_key: string;
-};
 
 import { VulnDiffRow } from "../components/molecules/VulnDiffRow";
 import { ConfirmDialog } from "../components/organisms/ConfirmDialog";
@@ -92,47 +82,16 @@ export const Reports = memo(function Reports({
 		if (!currentReport) return;
 		const prevReport = index < reports.length - 1 ? reports[index + 1] : null;
 
-		const currentVulns = new Map();
-		if (currentReport.details) {
-			currentReport.details.forEach((d) => {
-				if (d.vulns) {
-					d.vulns.forEach((v) => {
-						const key = `${d.projectId}-${v.package}-${v.cve || v.title}`;
-						currentVulns.set(key, {
-							...v,
-							projectName: d.projectName,
-							_key: key,
-						});
-					});
-				}
-			});
-		}
+		const comparison = computeReportComparison(
+			currentReport.details ?? [],
+			prevReport?.details ?? null,
+		);
 
-		const prevVulns = new Map();
-		if (prevReport?.details) {
-			prevReport.details.forEach((d) => {
-				if (d.vulns) {
-					d.vulns.forEach((v) => {
-						const key = `${d.projectId}-${v.package}-${v.cve || v.title}`;
-						prevVulns.set(key, { ...v, projectName: d.projectName, _key: key });
-					});
-				}
-			});
-		}
-
-		const newVulns: DiffVuln[] = [];
-		const unchangedVulns: DiffVuln[] = [];
-		currentVulns.forEach((v, k) => {
-			if (!prevVulns.has(k)) newVulns.push(v);
-			else unchangedVulns.push(v);
+		setDiffData({
+			newVulns: comparison.newVulns,
+			fixedVulns: comparison.fixedVulns,
+			unchangedVulns: comparison.unchangedVulns,
 		});
-
-		const fixedVulns: DiffVuln[] = [];
-		prevVulns.forEach((v, k) => {
-			if (!currentVulns.has(k)) fixedVulns.push(v);
-		});
-
-		setDiffData({ newVulns, fixedVulns, unchangedVulns });
 		setSelectedReportIndex(index);
 	};
 
@@ -164,90 +123,12 @@ export const Reports = memo(function Reports({
 		const prevReport = index < reports.length - 1 ? reports[index + 1] : null;
 		if (!currentReport) return;
 
-		const projectStats = new Map<
-			number,
-			{
-				name: string;
-				currentTotal: number;
-				previousTotal: number;
-				newCount: number;
-			}
-		>();
-		const currentVulns = new Map<string, { projectId: number }>();
-		const prevVulns = new Map<string, { projectId: number }>();
+		const comparison = computeReportComparison(
+			currentReport.details ?? [],
+			prevReport?.details ?? null,
+		);
 
-		if (currentReport.details) {
-			currentReport.details.forEach((d) => {
-				if (!projectStats.has(d.projectId)) {
-					projectStats.set(d.projectId, {
-						name: d.projectName,
-						currentTotal: 0,
-						previousTotal: 0,
-						newCount: 0,
-					});
-				}
-				if (d.vulns) {
-					// biome-ignore lint/style/noNonNullAssertion: safe
-					projectStats.get(d.projectId)!.currentTotal = d.vulns.length;
-					d.vulns.forEach((v) => {
-						const key = `${d.projectId}-${v.package}-${v.cve || v.title}`;
-						currentVulns.set(key, { projectId: d.projectId });
-					});
-				}
-			});
-		}
-
-		if (prevReport?.details) {
-			prevReport.details.forEach((d) => {
-				if (!projectStats.has(d.projectId)) {
-					projectStats.set(d.projectId, {
-						name: d.projectName,
-						currentTotal: 0,
-						previousTotal: 0,
-						newCount: 0,
-					});
-				}
-				if (d.vulns) {
-					// biome-ignore lint/style/noNonNullAssertion: safe
-					projectStats.get(d.projectId)!.previousTotal = d.vulns.length;
-					d.vulns.forEach((v) => {
-						const key = `${d.projectId}-${v.package}-${v.cve || v.title}`;
-						prevVulns.set(key, { projectId: d.projectId });
-					});
-				}
-			});
-		}
-
-		currentVulns.forEach((v, k) => {
-			if (!prevVulns.has(k)) {
-				// biome-ignore lint/style/noNonNullAssertion: safe
-				projectStats.get(v.projectId)!.newCount++;
-			}
-		});
-
-		let summaryText = "";
-		Array.from(projectStats.values()).forEach((p) => {
-			let fixedCount = 0;
-			if (prevReport) {
-				fixedCount = Math.max(0, p.previousTotal + p.newCount - p.currentTotal);
-			}
-
-			// Le "strict nécessaire" : on exclut les projets sains qui n'ont fait l'objet d'aucune correction.
-			if (p.currentTotal === 0 && fixedCount === 0 && p.newCount === 0) {
-				return;
-			}
-
-			const etat =
-				p.currentTotal === 0
-					? "Sain"
-					: p.currentTotal < p.previousTotal
-						? "En amélioration"
-						: p.newCount > 0
-							? "En danger"
-							: "Vulnérable";
-			summaryText += `${p.name} +${p.newCount} nouvelles CVEs (Total : ${p.currentTotal}) +${fixedCount} CVEs Corrigé - ${etat}\n`;
-		});
-
+		let summaryText = comparison.summaryText;
 		if (!summaryText) {
 			summaryText = "Aucun projet vulnérable (Sain)\n";
 		}

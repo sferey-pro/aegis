@@ -118,4 +118,66 @@ describe("ReportModal", () => {
 		expect(screen.getByRole("textbox")).toBeInTheDocument();
 		expect(screen.getByDisplayValue(summary)).toBeInTheDocument();
 	});
+
+	test("affiche les compteurs comparatifs et les sections détaillées de CVE si un rapport précédent est fourni", () => {
+		const prev = rapport({
+			id: 1,
+			details: [
+				{
+					projectId: 1,
+					projectName: "mon-api",
+					vulns: [
+						{
+							package: "old-lib",
+							title: "Bug ancien",
+							severity: "high",
+							cve: "CVE-2020-0001",
+							link: null,
+							versionRange: null,
+						},
+					],
+				},
+			],
+		});
+
+		const current = rapport({
+			id: 2,
+			details: [
+				{
+					projectId: 1,
+					projectName: "mon-api",
+					vulns: [
+						{
+							package: "new-lib",
+							title: "Nouveau bug",
+							severity: "critical",
+							cve: "CVE-2024-9999",
+							link: null,
+							versionRange: null,
+						},
+					],
+				},
+			],
+			previousReport: prev,
+		});
+
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ReportModal
+					reportModal={current}
+					summaryText="mon-api +1 nouvelles CVEs (Total : 1) +1 CVEs Corrigé - En danger"
+					setReportModal={() => {}}
+				/>
+			</MemoryRouter>,
+		);
+
+		expect(screen.getByText("Nouvelles CVE")).toBeInTheDocument();
+		expect(screen.getByText("CVE Corrigées")).toBeInTheDocument();
+		expect(
+			screen.getByText(/CVE corrigées depuis la précédente analyse/),
+		).toBeInTheDocument();
+		expect(screen.getByText(/Nouvelles CVE détectées/)).toBeInTheDocument();
+		expect(screen.getByText("old-lib")).toBeInTheDocument();
+		expect(screen.getByText("new-lib")).toBeInTheDocument();
+	});
 });

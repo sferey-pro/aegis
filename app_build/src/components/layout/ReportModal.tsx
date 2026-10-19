@@ -1,6 +1,8 @@
 import {
 	AlertCircle,
 	AlertTriangle,
+	ArrowDownRight,
+	ArrowUpRight,
 	Check,
 	CheckCircle2,
 	Copy,
@@ -12,7 +14,9 @@ import {
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Report } from "@/db/reports";
+import { computeReportComparison } from "@/lib/report-diff";
 import { copyToClipboard } from "@/lib/utils";
+import { VulnDiffRow } from "../molecules/VulnDiffRow";
 
 /**
  * Échec d'audit d'un projet.
@@ -127,7 +131,7 @@ function getStatusBadge(etat: string) {
 			);
 		default:
 			return (
-				<span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground border">
+				<span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground border">
 					{etat}
 				</span>
 			);
@@ -164,6 +168,26 @@ export function ReportModal({
 		[summaryText],
 	);
 
+	const diffData = useMemo(() => {
+		if (!reportModal?.details || !reportModal.previousReport?.details) {
+			return null;
+		}
+		return computeReportComparison(
+			reportModal.details,
+			reportModal.previousReport.details,
+		);
+	}, [reportModal]);
+
+	const totalNewCves = useMemo(() => {
+		if (diffData) return diffData.newVulns.length;
+		return summaryItems.reduce((acc, item) => acc + item.newCount, 0);
+	}, [diffData, summaryItems]);
+
+	const totalFixedCves = useMemo(() => {
+		if (diffData) return diffData.fixedVulns.length;
+		return summaryItems.reduce((acc, item) => acc + item.fixedCount, 0);
+	}, [diffData, summaryItems]);
+
 	const isAllHealthy =
 		summaryItems.length === 1 &&
 		Boolean(summaryItems[0]?.name.toLowerCase().includes("aucun projet"));
@@ -183,24 +207,6 @@ export function ReportModal({
 				if (!open) setReportModal(null);
 			}}
 		>
-			{/*
-			 * Gabarit repris de la modale de projet, qui tient sur tous les
-			 * écrans. Trois corrections par rapport à la version précédente :
-			 *
-			 *  - `sm:max-w-3xl` et non `max-w-xl` : sans le préfixe `sm:`, la
-			 *    classe ne remplaçait pas le `sm:max-w-lg` de l'atome — les deux
-			 *    survivaient à `cn()`, appartenant à des groupes différents, et
-			 *    c'est la règle sous media query qui gagnait. La largeur
-			 *    demandée n'était donc jamais appliquée au-delà de `sm`. Passée de
-			 *    `2xl` à `3xl` : les descriptions de CVE sont de la prose, et à
-			 *    672 px elles se coupaient tous les six ou sept mots.
-			 *  - `gap-0` : l'atome pose `gap-4`, qui restait actif malgré `p-0`
-			 *    et insérait un espace entre en-tête, corps et pied — chacun
-			 *    portant déjà son propre `p-6`.
-			 *  - `sm:min-w-[450px]` retiré : une largeur minimale sur une boîte
-			 *    à largeur maximale n'apportait rien et gênait les petits
-			 *    écrans.
-			 */}
 			<DialogContent className="w-[96vw] sm:w-[92vw] md:w-[88vw] lg:w-[82vw] xl:w-[75vw] sm:max-w-5xl 2xl:max-w-6xl max-h-[90vh] flex flex-col gap-0 p-0 overflow-hidden">
 				<div className="absolute top-0 right-0 p-32 blur-[80px] rounded-full pointer-events-none"></div>
 
@@ -212,12 +218,19 @@ export function ReportModal({
 						Audit Terminé !
 					</DialogTitle>
 					<DialogDescription>
-						Voici le résumé de l'analyse globale.
+						{reportModal?.previousReport ? (
+							<span>
+								Voici le résumé de l'analyse globale et son comparatif avec la
+								précédente analyse.
+							</span>
+						) : (
+							<span>Voici le résumé de l'analyse globale.</span>
+						)}
 					</DialogDescription>
 				</DialogHeader>
 
 				<div className="flex-1 overflow-y-auto hide-scrollbar p-6">
-					<div className="grid grid-cols-2 gap-4">
+					<div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
 						<div className="bg-background/50 border p-4 rounded-xl flex flex-col items-center justify-center text-center">
 							<span className="text-3xl font-bold">
 								{reportModal?.projects_audited}
@@ -232,6 +245,34 @@ export function ReportModal({
 							</span>
 							<span className="text-xs text-muted-foreground uppercase tracking-wider font-semibold mt-1">
 								Vulnérabilités
+							</span>
+						</div>
+						<div className="bg-background/50 border p-4 rounded-xl flex flex-col items-center justify-center text-center">
+							<span
+								className={`text-3xl font-bold ${
+									totalNewCves > 0 ? "text-destructive" : ""
+								}`}
+							>
+								+{totalNewCves}
+							</span>
+							<span className="text-xs text-muted-foreground uppercase tracking-wider font-semibold mt-1 flex items-center gap-1">
+								<ArrowUpRight className="w-3 h-3 text-destructive" />
+								Nouvelles CVE
+							</span>
+						</div>
+						<div className="bg-background/50 border p-4 rounded-xl flex flex-col items-center justify-center text-center">
+							<span
+								className={`text-3xl font-bold ${
+									totalFixedCves > 0
+										? "text-emerald-600 dark:text-emerald-400"
+										: ""
+								}`}
+							>
+								+{totalFixedCves}
+							</span>
+							<span className="text-xs text-muted-foreground uppercase tracking-wider font-semibold mt-1 flex items-center gap-1">
+								<ArrowDownRight className="w-3 h-3 text-emerald-500" />
+								CVE Corrigées
 							</span>
 						</div>
 					</div>
@@ -374,6 +415,50 @@ export function ReportModal({
 									</p>
 								</div>
 							)}
+						</div>
+					)}
+
+					{diffData && diffData.fixedVulns.length > 0 && (
+						<div className="mt-5 flex flex-col gap-3">
+							<h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+								<Shield className="w-4 h-4 text-emerald-500" />
+								CVE corrigées depuis la précédente analyse (
+								{diffData.fixedVulns.length})
+							</h3>
+							<div className="flex flex-col gap-2 max-h-[30vh] overflow-y-auto pr-1">
+								{diffData.fixedVulns.map((v) => (
+									<VulnDiffRow
+										key={v._key}
+										projectName={v.projectName}
+										packageName={v.package}
+										title={v.title}
+										cve={v.cve}
+										cvssVector={v.cvssVector}
+									/>
+								))}
+							</div>
+						</div>
+					)}
+
+					{diffData && diffData.newVulns.length > 0 && (
+						<div className="mt-5 flex flex-col gap-3">
+							<h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+								<AlertTriangle className="w-4 h-4 text-destructive" />
+								Nouvelles CVE détectées ({diffData.newVulns.length})
+							</h3>
+							<div className="flex flex-col gap-2 max-h-[30vh] overflow-y-auto pr-1">
+								{diffData.newVulns.map((v) => (
+									<VulnDiffRow
+										key={v._key}
+										projectName={v.projectName}
+										packageName={v.package}
+										title={v.title}
+										cve={v.cve}
+										severity={v.severity}
+										cvssVector={v.cvssVector}
+									/>
+								))}
+							</div>
 						</div>
 					)}
 

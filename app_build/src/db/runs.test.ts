@@ -195,9 +195,11 @@ describe("db/runs — historique global (CONTEXT.md §4)", () => {
 	test("aucun run donne une série vide de points sans données", () => {
 		const points = getGlobalHistory(7);
 		// La fenêtre est calendaire : les buckets existent, tous à zéro.
-		expect(points.every((p) => p.counts.critical === 0 && p.total === 0)).toBe(
-			true,
-		);
+		expect(
+			points.every(
+				(p) => p.counts.critical === 0 && p.total === 0 && p.auditCount === 0,
+			),
+		).toBe(true);
 	});
 
 	test("un run non-erreur alimente son jour", () => {
@@ -221,6 +223,7 @@ describe("db/runs — historique global (CONTEXT.md §4)", () => {
 		expect(dernier?.counts.critical).toBe(2);
 		expect(dernier?.counts.high).toBe(1);
 		expect(dernier?.total).toBe(3);
+		expect(dernier?.auditCount).toBe(1);
 	});
 
 	test("un run en erreur n'écrase pas l'état connu du projet", () => {

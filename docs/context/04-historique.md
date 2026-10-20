@@ -34,11 +34,12 @@ C'est la source de la page de détail d'un projet (`/projects/:id`) : le rapport
 
 ## Évolution globale (`GET /api/history-global`)
 
-Reconstitue, par jour, le total agrégé de **tous les projets actifs**. Sortie : `{date, label, counts, total}[]`, chronologique croissant.
+Reconstitue, par jour, le total agrégé de **tous les projets actifs**. Sortie : `{date, label, counts, total, auditCount}[]`, chronologique croissant.
 
 - `date` : clé du bucket, `YYYY-MM-DD` — ou `YYYY-MM-DD HH` en vue horaire (`?days=1`, 24 buckets).
 - `label` : libellé d'affichage, « JJ/MM » ou « NNh ».
 - `counts` : les **six** sévérités. `total` : leur somme.
+- `auditCount` : nombre d'audits (runs) exécutés durant ce bucket.
 
 **Algorithme** — parcours chronologique en maintenant un **état par projet** :
 

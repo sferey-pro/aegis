@@ -218,6 +218,8 @@ export interface HistoryPoint {
 	counts: RunCounts;
 	/** Somme des **six** sévérités. */
 	total: number;
+	/** Nombre d'audits (runs) exécutés durant ce bucket. */
+	auditCount: number;
 }
 
 const SEVERITES = [
@@ -325,6 +327,7 @@ export function getGlobalHistory(
 			label: libelle(b),
 			counts: countsVides(),
 			total: 0,
+			auditCount: 0,
 		}));
 
 	if (projets.length === 0) return vide();
@@ -394,7 +397,8 @@ export function getGlobalHistory(
 
 	const resultat: HistoryPoint[] = [];
 	for (const b of buckets) {
-		for (const r of parBucket.get(b) ?? []) {
+		const runsDuBucket = parBucket.get(b) ?? [];
+		for (const r of runsDuBucket) {
 			// Un run en erreur est ignoré **sans écraser** l'état connu : une erreur
 			// ne doit pas faire disparaître les vulnérabilités déjà mesurées.
 			if (r.status === "error") continue;
@@ -407,7 +411,13 @@ export function getGlobalHistory(
 		}
 		const total = SEVERITES.reduce((n, sev) => n + counts[sev], 0);
 
-		resultat.push({ date: b, label: libelle(b), counts, total });
+		resultat.push({
+			date: b,
+			label: libelle(b),
+			counts,
+			total,
+			auditCount: runsDuBucket.length,
+		});
 	}
 
 	return resultat;

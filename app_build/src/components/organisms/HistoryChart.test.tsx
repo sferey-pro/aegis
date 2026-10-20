@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { fetchCalls, mockFetch, restoreFetch } from "@/test/http";
 import { render, screen, waitFor } from "@/test/utils";
-import { HistoryChart } from "./HistoryChart";
+import { AuditXAxisTick, HistoryChart } from "./HistoryChart";
 
 /**
  * Recharts avertit « The width(0) and height(0) of chart should be greater
@@ -147,5 +147,63 @@ describe("HistoryChart", () => {
 		await waitFor(() => {
 			expect(fetchCalls().length).toBeGreaterThanOrEqual(2);
 		});
+	});
+
+	test("affiche la légende des pastilles de jours d'audit sous les dates", async () => {
+		mockFetch({ "/api/history-global?days=7": [point({ auditCount: 1 })] });
+		render(<HistoryChart />);
+		expect(
+			await screen.findByText("Pastilles sous les dates : jours d'audit"),
+		).toBeInTheDocument();
+	});
+});
+
+describe("AuditXAxisTick", () => {
+	test("rend la date et la pastille sous la date quand auditCount > 0", () => {
+		const { container } = render(
+			<svg role="img" aria-label="test">
+				<AuditXAxisTick
+					x={100}
+					y={200}
+					payload={{ value: "19/10", index: 0 }}
+					points={[{ auditCount: 2 }]}
+				/>
+			</svg>,
+		);
+		expect(container.textContent).toContain("19/10");
+		const dot = container.querySelector('[data-testid="audit-indicator-dot"]');
+		expect(dot).not.toBeNull();
+		const circles = dot?.querySelectorAll("circle");
+		expect(circles).toHaveLength(2);
+	});
+
+	test("rend uniquement la date sans pastille quand auditCount vaut 0", () => {
+		const { container } = render(
+			<svg role="img" aria-label="test">
+				<AuditXAxisTick
+					x={100}
+					y={200}
+					payload={{ value: "18/10", index: 0 }}
+					points={[{ auditCount: 0 }]}
+				/>
+			</svg>,
+		);
+		expect(container.textContent).toContain("18/10");
+		expect(
+			container.querySelector('[data-testid="audit-indicator-dot"]'),
+		).toBeNull();
+	});
+
+	test("ne rend rien si x, y ou payload est manquant", () => {
+		const { container } = render(
+			<svg role="img" aria-label="test">
+				<AuditXAxisTick
+					x={undefined}
+					y={200}
+					payload={{ value: "19/10", index: 0 }}
+				/>
+			</svg>,
+		);
+		expect(container.querySelector("g")).toBeNull();
 	});
 });

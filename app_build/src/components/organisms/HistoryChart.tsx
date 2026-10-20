@@ -2,6 +2,7 @@ import { Loader2, TrendingDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { fetchJson } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import {
 	type ChartConfig,
 	ChartContainer,
@@ -49,14 +50,68 @@ const chartConfig = {
  */
 type HistoryPoint = import("@/routes/stats").HistoryPoint;
 
+interface AuditXAxisTickProps {
+	x?: string | number;
+	y?: string | number;
+	payload?: {
+		value: string;
+		index: number;
+	};
+	points?: {
+		auditCount?: number;
+	}[];
+}
+
+/**
+ * Rendu d'une date sur l'axe X avec pastille marquant les jours où un audit a été réalisé.
+ */
+export function AuditXAxisTick({ x, y, payload, points }: AuditXAxisTickProps) {
+	if (x == null || y == null || !payload) {
+		return null;
+	}
+
+	const item = points?.[payload.index];
+	const hasAudit = (item?.auditCount ?? 0) > 0;
+
+	return (
+		<g transform={`translate(${x},${y})`}>
+			<text
+				x={0}
+				y={0}
+				dy={10}
+				textAnchor="middle"
+				className={cn(
+					"text-[11px] font-medium fill-muted-foreground",
+					hasAudit && "font-semibold fill-foreground",
+				)}
+			>
+				{payload.value}
+			</text>
+			{hasAudit && (
+				<g data-testid="audit-indicator-dot">
+					{/* Halo externe discret */}
+					<circle cx={0} cy={19} r={4.5} className="fill-primary/20" />
+					{/* Pastille nette sous la date */}
+					<circle cx={0} cy={19} r={2.5} className="fill-primary" />
+				</g>
+			)}
+		</g>
+	);
+}
+
 /**
  * Aplatit un point pour recharts : `dataKey` doit désigner la clé du
  * `chartConfig` (« critical », « high »…) pour que le libellé et la couleur de
  * la légende soient résolus. La réponse d'API, elle, garde la forme du contrat —
- * `{date, label, counts, total}` (§4).
+ * `{date, label, counts, total, auditCount}` (§4).
  */
 function aplatir(p: HistoryPoint) {
-	return { label: p.label, total: p.total, ...p.counts };
+	return {
+		label: p.label,
+		total: p.total,
+		auditCount: p.auditCount ?? 0,
+		...p.counts,
+	};
 }
 
 /**
@@ -137,10 +192,16 @@ export function HistoryChart({
 							? "Évolution Globale"
 							: "Évolution du projet"}
 					</h3>
-					<p className="text-sm text-muted-foreground">
-						Volume de vulnérabilités sur les derniers {days} jours
-						{projectId === undefined ? " (tous projets confondus)" : ""}.
-					</p>
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
+						<p className="text-sm text-muted-foreground">
+							Volume de vulnérabilités sur les derniers {days} jours
+							{projectId === undefined ? " (tous projets confondus)" : ""}.
+						</p>
+						<span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground font-medium bg-muted/60 px-2.5 py-0.5 rounded-full border border-border/50">
+							<span className="w-2 h-2 rounded-full bg-primary inline-block" />
+							Pastilles sous les dates : jours d'audit
+						</span>
+					</div>
 				</div>
 				<Select
 					value={days.toString()}
@@ -244,12 +305,47 @@ export function HistoryChart({
 						<CartesianGrid strokeDasharray="3 3" vertical={false} />
 						<XAxis
 							dataKey="label"
-							tickMargin={10}
 							axisLine={false}
 							tickLine={false}
+							height={36}
+							tick={(props) => (
+								<AuditXAxisTick {...props} points={pourLeGraphique} />
+							)}
 						/>
 						<YAxis axisLine={false} tickLine={false} />
-						<ChartTooltip content={<ChartTooltipContent indicator="dot" />} />
+						<ChartTooltip
+							content={
+								<ChartTooltipContent
+									indicator="dot"
+									labelFormatter={(value, payload) => {
+										const pointPayload = payload?.[0]?.payload as
+											| { auditCount?: number }
+											| undefined;
+										const auditCount = pointPayload?.auditCount ?? 0;
+
+										return (
+											<div className="flex flex-col gap-1 pb-1 mb-1 border-b border-border/40">
+												<span className="font-semibold text-foreground">
+													{value}
+												</span>
+												{auditCount > 0 ? (
+													<span className="inline-flex items-center gap-1.5 text-[11px] text-primary font-medium">
+														<span className="inline-block w-2 h-2 rounded-full bg-primary" />
+														{auditCount === 1
+															? "1 audit réalisé"
+															: `${auditCount} audits réalisés`}
+													</span>
+												) : (
+													<span className="text-[11px] text-muted-foreground font-normal">
+														Aucun audit (état reconduit)
+													</span>
+												)}
+											</div>
+										);
+									}}
+								/>
+							}
+						/>
 						<Area
 							type="monotone"
 							dataKey="critical"

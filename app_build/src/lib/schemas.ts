@@ -325,6 +325,29 @@ export const settingsBodySchema = z
 				path: ["JIRA_BASE_URL"],
 			});
 		}
+
+		const ignoreAbandoned = values.IGNORE_ABANDONED_PACKAGES;
+		if (
+			ignoreAbandoned !== undefined &&
+			!boolStrict.safeParse(ignoreAbandoned).success
+		) {
+			ctx.addIssue({
+				code: "custom",
+				message: "Valeur booléenne invalide",
+				path: ["IGNORE_ABANDONED_PACKAGES"],
+			});
+		}
+	})
+	.transform((values) => {
+		if (values.IGNORE_ABANDONED_PACKAGES === undefined) return values;
+		return {
+			...values,
+			IGNORE_ABANDONED_PACKAGES: boolStrict.parse(
+				values.IGNORE_ABANDONED_PACKAGES,
+			)
+				? "true"
+				: "false",
+		};
 	});
 
 export type SettingsBody = z.infer<typeof settingsBodySchema>;

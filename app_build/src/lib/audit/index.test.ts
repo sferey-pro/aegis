@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "bun";
@@ -11,10 +11,12 @@ import { createProject, type Project } from "@/db/projects";
 import { addRun, getLatestRun, getRunsForProject } from "@/db/runs";
 import { setSetting } from "@/db/settings";
 import { useTempDb } from "@/test/db";
+import { addConsoleClient, removeConsoleClient } from "../console";
 import {
 	auditTargetKey,
 	extractRepoRelativePath,
 	extractToolDirectory,
+	filterAbandonedPackages,
 	getAuditTarget,
 	ingestAudit,
 	resolveAuditTarget,
@@ -1079,5 +1081,164 @@ describe("lib/audit — ingestAudit (CI)", () => {
 		const p = projetSimple();
 		const { run } = await ingestAudit(p.id, sortieNpm(), "", "npm");
 		expect(run?.vulnerabilities[0]?.tool).toBe("npm");
+	});
+});
+
+describe("lib/audit — IGNORE_ABANDONED_PACKAGES", () => {
+	useTempDb("audit-ignore-abandoned");
+
+	test("filterAbandonedPackages conserve tout quand l'option est désactivée", () => {
+		const vulns = [
+			{
+				package: "old/pkg",
+				severity: "info" as const,
+				title: "Remplacer par new/pkg",
+				cve: null,
+				link: null,
+				versionRange: null,
+				abandoned: true,
+				tool: "composer" as const,
+			},
+		];
+		expect(filterAbandonedPackages(vulns, false)).toHaveLength(1);
+	});
+
+	test("ingestAudit ignore les packages abandonnés sans CVE quand l'option est activée, sans modifier les runs passés", async () => {
+		sansReseau();
+		const project = createProject({
+			name: "composer-app",
+			path: "/srv/composer-app",
+			type: "composer",
+			tool: "composer",
+		});
+
+		const payload = JSON.stringify({
+			advisories: {},
+			abandoned: { "swiftmailer/swiftmailer": "symfony/mailer" },
+		});
+
+		// 1. Par défaut (option désactivée) : le package abandonné remonte
+		const runAvant = await ingestAudit(project.id, payload, "sha-1");
+		expect(runAvant.run?.status).toBe("vulnerable");
+		expect(runAvant.run?.total).toBe(1);
+		expect(runAvant.newCves).toHaveLength(1);
+
+		// 2. Activation de l'option : le nouvel audit est sain, le run passé reste intact
+		setSetting("IGNORE_ABANDONED_PACKAGES", "true");
+		const runApres = await ingestAudit(project.id, payload, "sha-2");
+		expect(runApres.run?.status).toBe("ok");
+		expect(runApres.run?.total).toBe(0);
+		expect(runApres.run?.counts.info).toBe(0);
+		expect(runApres.run?.vulnerabilities).toEqual([]);
+		expect(runApres.newCves).toEqual([]);
+
+		const historique = getRunsForProject(project.id);
+		const ancien = historique.find((r) => r.id === runAvant.run?.id);
+		expect(ancien?.total).toBe(1);
+		expect(ancien?.status).toBe("vulnerable");
+	});
+
+	test("ingestAudit conserve la CVE et la mention d'abandon si le package abandonné a une CVE", async () => {
+		sansReseau();
+		setSetting("IGNORE_ABANDONED_PACKAGES", "true");
+		const project = createProject({
+			name: "composer-mixte",
+			path: "/srv/composer-mixte",
+			type: "composer",
+			tool: "composer",
+		});
+
+		const payload = JSON.stringify({
+			advisories: {
+				"abandoned/with-cve": [
+					{
+						packageName: "abandoned/with-cve",
+						title: "Remote Code Execution",
+						severity: "critical",
+						cve: "CVE-2026-4242",
+						link: "https://example.test/CVE-2026-4242",
+						affectedVersions: "<2.0.0",
+					},
+				],
+			},
+			abandoned: {
+				"abandoned/no-cve": "modern/clean",
+				"abandoned/with-cve": "modern/secure",
+			},
+		});
+
+		const { run, newCves } = await ingestAudit(project.id, payload, "sha-1");
+		expect(run?.status).toBe("vulnerable");
+		expect(run?.total).toBe(2);
+		expect(run?.counts.critical).toBe(1);
+		expect(run?.counts.info).toBe(1);
+		expect(run?.vulnerabilities.map((v) => v.package)).toEqual([
+			"abandoned/with-cve",
+			"abandoned/with-cve",
+		]);
+		expect(
+			run?.vulnerabilities.some(
+				(v) => v.abandoned && v.title === "Remplacer par modern/secure",
+			),
+		).toBe(true);
+		expect(newCves.every((c) => c.package === "abandoned/with-cve")).toBe(true);
+	});
+
+	test("runAudit marque le run sain et l'étape console réussie quand composer sort en code 2 uniquement pour un package abandonné ignoré", async () => {
+		sansReseau();
+		setSetting("IGNORE_ABANDONED_PACKAGES", "true");
+
+		const repo = depot("composer-abandoned");
+		writeFileSync(join(repo, "composer.lock"), "{}");
+		git(repo, "add", ".");
+		git(repo, "commit", "-q", "-m", "lock");
+
+		const bin = dossier("fake-composer-bin");
+		const fakeComposer = join(bin, "composer");
+		writeFileSync(
+			fakeComposer,
+			`#!/bin/sh\necho '{"advisories":{},"abandoned":{"old/pkg":"new/pkg"}}'\nexit 2\n`,
+		);
+		chmodSync(fakeComposer, 0o755);
+
+		const project = createProject({
+			name: "composer-local",
+			path: repo,
+			type: "composer",
+			tool: "composer",
+		});
+
+		const messages: string[] = [];
+		const controller = {
+			enqueue: (chunk: string) => messages.push(chunk),
+			close: () => {},
+		} as unknown as ReadableStreamDefaultController<string>;
+		addConsoleClient(controller);
+
+		const originalPath = process.env.PATH;
+		process.env.PATH = `${bin}:${originalPath}`;
+		try {
+			const res = await runAudit(project.id, true);
+			expect(res.run?.status).toBe("ok");
+			expect(res.run?.total).toBe(0);
+			expect(res.newCves).toEqual([]);
+
+			const endEvents = messages
+				.filter((m) => m.startsWith("data: "))
+				.map(
+					(m) =>
+						JSON.parse(m.slice(6)) as {
+							phase: string;
+							exitCode?: number;
+							ok?: boolean;
+						},
+				)
+				.filter((e) => e.phase === "end" && e.exitCode === 2);
+			expect(endEvents).toHaveLength(1);
+			expect(endEvents[0]?.ok).toBe(true);
+		} finally {
+			process.env.PATH = originalPath;
+			removeConsoleClient(controller);
+		}
 	});
 });

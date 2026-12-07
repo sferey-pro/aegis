@@ -32,9 +32,14 @@ export function TabAnalysis() {
 	const sectionModifiee = (section: string) => {
 		if (section === "audit") {
 			return (
-				settings.AUDIT_MAX_AGE_HOURS !== enregistre.AUDIT_MAX_AGE_HOURS ||
-				settings.CRITICAL_ONLY !== enregistre.CRITICAL_ONLY ||
-				settings.DISABLE_CONSOLE !== enregistre.DISABLE_CONSOLE
+				(settings.AUDIT_MAX_AGE_HOURS ?? "24") !==
+					(enregistre.AUDIT_MAX_AGE_HOURS ?? "24") ||
+				(settings.CRITICAL_ONLY ?? "false") !==
+					(enregistre.CRITICAL_ONLY ?? "false") ||
+				(settings.DISABLE_CONSOLE ?? "false") !==
+					(enregistre.DISABLE_CONSOLE ?? "false") ||
+				(settings.IGNORE_ABANDONED_PACKAGES ?? "false") !==
+					(enregistre.IGNORE_ABANDONED_PACKAGES ?? "false")
 			);
 		}
 		return false;
@@ -78,6 +83,8 @@ export function TabAnalysis() {
 						AUDIT_MAX_AGE_HOURS: settings.AUDIT_MAX_AGE_HOURS || "24",
 						CRITICAL_ONLY: settings.CRITICAL_ONLY || "false",
 						DISABLE_CONSOLE: settings.DISABLE_CONSOLE || "false",
+						IGNORE_ABANDONED_PACKAGES:
+							settings.IGNORE_ABANDONED_PACKAGES || "false",
 					})
 				}
 			>
@@ -135,6 +142,23 @@ export function TabAnalysis() {
 						<span className="text-sm font-medium text-muted-foreground">
 							Désactiver la Console (Coupe le broadcast SSE et allège les
 							performances frontend)
+						</span>
+					</label>
+
+					<label
+						htmlFor="ignore-abandoned-packages"
+						className="flex items-center gap-3 cursor-pointer mt-2"
+					>
+						<Switch
+							id="ignore-abandoned-packages"
+							checked={settings.IGNORE_ABANDONED_PACKAGES === "true"}
+							onCheckedChange={(c) =>
+								handleChange("IGNORE_ABANDONED_PACKAGES", c ? "true" : "false")
+							}
+						/>
+						<span className="text-sm font-medium text-muted-foreground">
+							Ignorer les packages abandonnés (Ne pas remonter en erreur les
+							packages abandonnés, sauf s'ils ont une CVE)
 						</span>
 					</label>
 				</div>

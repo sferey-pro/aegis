@@ -314,6 +314,19 @@ describe("PUT /api/settings", () => {
 		await enregistrer({ JIRA_BASE_URL: "" });
 		expect(getSetting("JIRA_BASE_URL")).toBe("");
 	});
+
+	test("IGNORE_ABANDONED_PACKAGES est exposé en lecture et validé en écriture", async () => {
+		const ko = await enregistrer({ IGNORE_ABANDONED_PACKAGES: "invalide" });
+		expect(ko.status).toBe(400);
+		expect(ko.data).toEqual({ error: "Valeur booléenne invalide" });
+
+		const ok = await enregistrer({ IGNORE_ABANDONED_PACKAGES: "true" });
+		expect(ok.status).toBe(200);
+		expect(getSetting("IGNORE_ABANDONED_PACKAGES")).toBe("true");
+
+		const lecture = await srv.json<Record<string, string>>("/api/settings");
+		expect(lecture.data.IGNORE_ABANDONED_PACKAGES).toBe("true");
+	});
 });
 
 describe("GET /api/config/export", () => {

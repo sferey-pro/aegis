@@ -185,8 +185,37 @@ describe("Settings", () => {
 			"AUDIT_MAX_AGE_HOURS",
 			"CRITICAL_ONLY",
 			"DISABLE_CONSOLE",
+			"IGNORE_ABANDONED_PACKAGES",
 		]);
 		expect(corps.AUDIT_MAX_AGE_HOURS).toBe("48");
+	});
+
+	test("cocher l'option d'exclusion des packages abandonnés envoie IGNORE_ABANDONED_PACKAGES", async () => {
+		mockFetch({
+			...routesDeBase,
+			"GET /api/settings": reglages,
+			"PUT /api/settings": { body: { success: true } },
+		});
+		render(<Settings defaultTab="analysis" />);
+		const toggle = await screen.findByLabelText(
+			/Ignorer les packages abandonnés/,
+		);
+		const saveButton = screen.getByRole("button", {
+			name: /Enregistrer Paramètres d'Audit/,
+		});
+
+		expect(saveButton).toBeDisabled();
+		fireEvent.click(toggle);
+		expect(saveButton).toBeEnabled();
+
+		fireEvent.click(saveButton);
+
+		await waitFor(() => {
+			expect(put()).toHaveLength(1);
+		});
+		expect(put()[0]?.body).toMatchObject({
+			IGNORE_ABANDONED_PACKAGES: "true",
+		});
 	});
 
 	test("un secret n'est jamais posté par la section d'une autre", async () => {

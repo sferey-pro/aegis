@@ -413,6 +413,25 @@ describe("schemas — settingsBodySchema", () => {
 			settingsBodySchema.parse({ N_IMPORTE_QUOI: "valeur" }).N_IMPORTE_QUOI,
 		).toBe("valeur");
 	});
+
+	test("IGNORE_ABANDONED_PACKAGES accepte et normalise les booléens stricts", () => {
+		expect(
+			settingsBodySchema.parse({ IGNORE_ABANDONED_PACKAGES: true })
+				.IGNORE_ABANDONED_PACKAGES,
+		).toBe("true");
+		expect(
+			settingsBodySchema.parse({ IGNORE_ABANDONED_PACKAGES: "0" })
+				.IGNORE_ABANDONED_PACKAGES,
+		).toBe("false");
+	});
+
+	test("IGNORE_ABANDONED_PACKAGES refuse une valeur non booléenne", () => {
+		expect(
+			messageDe(settingsBodySchema, {
+				IGNORE_ABANDONED_PACKAGES: "peut-etre",
+			}),
+		).toBe("Valeur booléenne invalide");
+	});
 });
 
 describe("schemas — restoreBodySchema et reportBodySchema", () => {

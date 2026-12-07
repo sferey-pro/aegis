@@ -81,6 +81,10 @@ Ils passent **après** la barrière de déduplication, et c'est voulu : un run d
 
 `command` conserve tout de même la commande qui **aurait** été tentée : c'est la première question posée devant un audit en erreur. Elle est `null` dans le seul cas de l'outil inconnu, où il n'y en a pas.
 
+## Filtrage des paquets abandonnés (`IGNORE_ABANDONED_PACKAGES`)
+
+Lorsque le réglage `IGNORE_ABANDONED_PACKAGES` vaut `"true"` (défaut `"false"`), les paquets signalés comme abandonnés (`abandoned: true`, ex. `composer audit`) sont écartés lors des nouveaux audits locaux et des ingestions CI ([§13](13-ingestion-ci.md)), **sauf si le même paquet fait aussi l'objet d'au moins une CVE / un avis de sécurité** dans ce rapport — auquel cas l'avis et la mention d'abandon (remplacement suggéré) sont tous deux conservés. Les runs déjà enregistrés ne sont pas modifiés. Si `composer audit` ne remonte que des paquets abandonnés ainsi écartés (code de sortie non nul sans faille retenue), l'étape de console live est marquée réussie (`ok: true`) et le run est enregistré en `status: "ok"`.
+
 ## Sortie et erreurs
 
 Tout échec devient une ligne de run `status: "error"` portant un champ `error` **multi-ligne** : raison, `cwd:`, `exit:`, stderr brut, stdout brut. Un échec d'audit n'est **jamais** avalé, et un run en erreur porte des compteurs à zéro — c'est un échec, pas un projet sain.

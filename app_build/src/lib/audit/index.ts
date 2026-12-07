@@ -11,6 +11,7 @@ import {
 	type ProjectTool,
 } from "../../db/projects";
 import { addRun, getLatestRun, type Run } from "../../db/runs";
+import { getSetting } from "../../db/settings";
 import { emitConsoleEnd, emitConsoleStart, projectContext } from "../console";
 import { expandPath } from "../git";
 import { parseAuditOutput } from "../parsers";
@@ -181,6 +182,38 @@ function getAuditMaxAgeHours(): number {
 	const val = parseFloat(row.value);
 	if (Number.isNaN(val)) return 24;
 	return val;
+}
+
+function shouldIgnoreAbandonedPackages(): boolean {
+	return getSetting("IGNORE_ABANDONED_PACKAGES", "false") === "true";
+}
+
+/**
+ * Écarte les paquets abandonnés dépourvus de vulnérabilité de sécurité (CVE / avis)
+ * lorsque le réglage `IGNORE_ABANDONED_PACKAGES` est actif.
+ *
+ * Lorsqu'un paquet abandonné possède également au moins un avis de sécurité dans
+ * le même audit, l'avis **et** l'entrée d'abandon (remplacement suggéré) sont
+ * conservés ensemble pour ce paquet.
+ */
+export function filterAbandonedPackages(
+	vulnerabilities: Vulnerability[],
+	ignoreAbandoned: boolean,
+): Vulnerability[] {
+	if (!ignoreAbandoned) return vulnerabilities;
+
+	const packagesWithSecurityAdvisory = new Set<string>();
+	for (const v of vulnerabilities) {
+		if (!v.abandoned || v.cve) {
+			packagesWithSecurityAdvisory.add(`${v.tool ?? ""}::${v.package}`);
+		}
+	}
+
+	return vulnerabilities.filter(
+		(v) =>
+			!v.abandoned ||
+			packagesWithSecurityAdvisory.has(`${v.tool ?? ""}::${v.package}`),
+	);
 }
 
 function isFresh(ranAtStr: string, maxAgeHours: number): boolean {
@@ -398,6 +431,7 @@ export async function runAudit(
 		}
 
 		// 6. Lancement séquentiel des audits pour chaque outil
+		const ignoreAbandoned = shouldIgnoreAbandonedPackages();
 		const allParsedVulns: Vulnerability[] = [];
 		const commandsExecuted: string[] = [];
 		let totalDurationMs = 0;
@@ -443,13 +477,14 @@ export async function runAudit(
 			totalDurationMs += duration_ms;
 
 			const errorOutput = systemError || (exitCode !== 0 ? stderr : undefined);
-			emitConsoleEnd(eventId, {
-				exitCode,
-				ms: duration_ms,
-				errorText: errorOutput?.trim(),
-			});
 
 			if (systemError || (stdout.trim() === "" && exitCode !== 0)) {
+				emitConsoleEnd(eventId, {
+					exitCode,
+					ms: duration_ms,
+					errorText: errorOutput?.trim(),
+				});
+
 				const errMsg = systemError
 					? `Erreur système: ${systemError}`
 					: stderr.trim() || `${currentTool}: aucune sortie (exit ${exitCode})`;
@@ -480,8 +515,32 @@ export async function runAudit(
 				for (const v of parsed.vulnerabilities) {
 					v.tool = currentTool;
 				}
-				allParsedVulns.push(...parsed.vulnerabilities);
+				const filteredToolVulns = filterAbandonedPackages(
+					parsed.vulnerabilities,
+					ignoreAbandoned,
+				);
+				// `composer audit` sort en code 2 dès qu'un paquet est abandonné. Si le
+				// réglage les ignore et qu'aucune faille ne subsiste, l'étape n'est pas
+				// en échec dans la console live.
+				const ignoredAbandonedExit =
+					ignoreAbandoned &&
+					currentTool === "composer" &&
+					exitCode !== 0 &&
+					filteredToolVulns.length === 0;
+				emitConsoleEnd(eventId, {
+					exitCode,
+					...(ignoredAbandonedExit ? { ok: true } : {}),
+					ms: duration_ms,
+					errorText: ignoredAbandonedExit ? undefined : errorOutput?.trim(),
+				});
+				allParsedVulns.push(...filteredToolVulns);
 			} catch (err: unknown) {
+				emitConsoleEnd(eventId, {
+					exitCode,
+					ms: duration_ms,
+					errorText: errorOutput?.trim(),
+				});
+
 				const errorBody = [
 					errorMessage(err),
 					`cwd: ${toolCwd}`,
@@ -554,6 +613,10 @@ export async function ingestAudit(
 	for (const v of parsed.vulnerabilities) {
 		v.tool = toolToUse;
 	}
+	const filteredVulns = filterAbandonedPackages(
+		parsed.vulnerabilities,
+		shouldIgnoreAbandonedPackages(),
+	);
 
 	const lastRun = getLatestRun(projectId);
 	const isBaseline = !lastRun;
@@ -561,7 +624,7 @@ export async function ingestAudit(
 	const { enhancedVulns, counts: finalCounts } = await enhanceVulnerabilities(
 		projectId,
 		toolToUse,
-		parsed.vulnerabilities,
+		filteredVulns,
 		isBaseline,
 	);
 
